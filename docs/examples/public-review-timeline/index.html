@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aether public review timeline</title>
+<style>
+  body{max-width:48rem;margin:2rem auto;padding:0 1rem;font:1rem/1.5 system-ui;color:#182431}
+  article{border:1px solid #8b9aa8;border-radius:.5rem;margin:1rem 0;padding:1rem}
+  h2,h3,p{margin:.5rem 0} section{margin:1rem 0}
+  summary,button{cursor:pointer} a{color:#164a91}
+  .evidence-ref{font:inherit;margin-inline:.1rem}
+  .evidence-ref:focus-visible,a:focus-visible{outline:2px solid #164a91;outline-offset:2px}
+  textarea{box-sizing:border-box;width:100%;font:inherit}
+  details{margin-top:.75rem} li{overflow-wrap:anywhere}
+</style>
+<h1>Aether public review timeline</h1>
+<button id="copy" type="button">Copy handoff with citations</button>
+<p id="status" role="status"></p>
+<textarea id="manual" aria-label="Handoff text" readonly hidden rows="9"></textarea>
+<main id="timeline"></main>
+<script>
+const repo = "rephug/aether";
+const root = "https://github.com/" + repo;
+const landed218 = "f0b53c450b368964cf56ef4a5bc5ba59e21f5eed";
+const landed236 = "75fd5ff7f3b589eae1a4dbd48e1502ddbfc2bc2a";
+const first = "af94ff36306508de6f087c017421850159362a8d";
+const refined = "de89861936aabe1959f579c28dedf3d4f7d04500";
+const parent218 = "7a152b4a08a538ae2c6f816f1a776b85567c04f7";
+const rules = "crates/aether-core/src/test_code.rs";
+const quarantine = "crates/aetherd/tests/collision_quarantine.rs";
+const pr = n => [ "PR #" + n, root + "/pull/" + n ];
+const commit = (name, sha) => [name, root + "/commit/" + sha];
+const pin = (name, sha, path, lines) => [name, root + "/blob/" + sha + "/" + path + "#" + lines];
+
+const groups = [
+  { n:218, title:"Shared test-code classification", merge:landed218,
+    events:[
+      { kind:"Fix", title:"Shared classifier", date:"2026-10-15 17:56 UTC",
+        change:"The first shared rule accepted test or tests as a qualified-name segment across languages.",
+        sources:[pin("Initial classifier",first,rules,"L73-L86")],
+        why:["Existing classifiers disagreed and missed common Python layouts.",commit("Authored reason",first)] },
+      { kind:"Refinement", title:"Go package names", date:"2026-10-15 19:01 UTC",
+        change:"The segment rule became Rust-only. The Go test::Run fixture expects production classification.",
+        sources:[pin("Refined rule",refined,rules,"L73-L89"),pin("Go fixture",refined,rules,"L217-L224")],
+        why:["A Go package named test can contain production code.",commit("Refinement reason",refined)] },
+      { title:"Mainline threshold", date:"2026-10-15 20:42 UTC",
+        change:"The 20% cutoff now uses production symbols and keeps the floor of three.",
+        sources:[
+          pin("Old cutoff",parent218,"crates/aetherd/src/health_score.rs","L1469-L1479"),
+          pin("New cutoff",landed218,"crates/aether-analysis/src/communities.rs","L35-L54"),
+          pin("Leakage predicate",landed218,"crates/aether-health/src/semantic_signals.rs","L119-L135") ],
+        why:["Test symbols belonged to no production community but could raise the old cutoff.",pr(218)],
+        consumers:["The PR names the semantic health CLI, dashboard and MCP health tool. Dependency coverage is incomplete.",pr(218)],
+        note:"Reason for the floor of three is unrecorded in the checked PR and commits.",
+        fixture:["The Rust regression test expects two groups to count beside 30 test symbols and excludes groups below the floor of three.",pin("Rust regression test",landed218,"crates/aether-analysis/src/communities.rs","L76-L101")],
+        prCheck:["The named test passed on GitHub’s pre-merge PR checkout 4c5fcf6ff8b896b278bda659bd103654985b9221 (attempt 1, test step 6). The exact landed-merge test receipt is unavailable.",["PR checkout test log",root+"/actions/runs/38790430522/job/116613251336"]],
+        synthetic:"Two fixed communities of three production symbols each, plus ten unassigned test symbols. Cutoff 4 → 3. Qualifying communities 0 → 2. Arithmetic only." }
+    ]
+  },
+  { n:236, title:"Collision quarantine", merge:landed236,
+    events:[
+      { kind:"Fix", title:"Rejected source and recovery", date:"2026-11-14 02:50 UTC",
+        change:"The quarantine fixture preserves prior symbol IDs and the saved SIR, withholds freshness during rejection, and clears quarantine after repair.",
+        sources:[pin("Quarantine and recovery assertions",landed236,quarantine,"L134-L172")],
+        why:["The PR describes retaining duplicate-ID rejection to avoid silent overwrites.",pr(236)] }
+    ],
+    ci:{ repo, checkout:landed236, run:43548509017, attempt:1, job:132305299587, step:6,
+      test:"collision_keeps_prior_rows_and_sir_then_clears_on_recovery", result:"passed" }
+  }
+];
+
+function add(parent, tag, value) {
+  const node = document.createElement(tag);
+  if (value !== undefined) node.textContent = value;
+  parent.append(node);
+  return node;
+}
+
+function render(records, mount) {
+  const brief = [];
+  for (const group of records) {
+    const card = add(mount,"article");
+    const title = "PR #" + group.n + " · " + group.title;
+    add(card,"h2",title);
+    brief.push(title);
+    const links = new Map();
+    const ref = ([label,url]) => {
+      if (!links.has(url)) links.set(url,{id:links.size+1,label,url});
+      return links.get(url).id;
+    };
+    [pr(group.n),commit("Landed commit",group.merge)].forEach(ref);
+    const line = (parent, label, value) => {
+      const row = label + ": " + value;
+      add(parent,"p",row);
+      brief.push(row);
+    };
+    const citationTargets = new Map();
+    let detail;
+    const refs = (parent, label, entries) => {
+      const row = add(parent,"p",label + ": ");
+      const numbers = entries.map(ref);
+      numbers.forEach((id, index) => {
+        if (index) add(row,"span"," ");
+        const btn = add(row,"button","[" + id + "]");
+        btn.type = "button";
+        btn.className = "evidence-ref";
+        btn.setAttribute("aria-label", label + " " + id + " for PR #" + group.n + ": " + entries[index][0]);
+        btn.onclick = () => {
+          detail.open = true;
+          citationTargets.get(id).focus();
+        };
+      });
+      brief.push(label + ": " + numbers.map(id => "[" + id + "]").join(" "));
+    };
+    for (const event of group.events) {
+      const section = add(card,"section");
+      const heading = [event.kind,event.title,event.date].filter(Boolean).join(" · ");
+      add(section,"h3",heading);
+      brief.push(heading);
+      const sources = event.sources || [];
+      line(section,"What changed",sources.length ? event.change : "Source unavailable");
+      if (sources.length) refs(section,"Change evidence",sources);
+      line(section,"Why",event.why?.[1] ? event.why[0] : "Reason not recorded in supplied evidence");
+      if (event.why?.[1]) refs(section,"Reason evidence",[event.why[1]]);
+      if (event.consumers?.[1]) {
+        line(section,"Affected views",event.consumers[0]);
+        refs(section,"Affected-view evidence",[event.consumers[1]]);
+      }
+      if (event.note) line(section,"Open question",event.note);
+      if (event.fixture?.[1]) {
+        line(section,"Regression test in source",event.fixture[0]);
+        refs(section,"Regression test evidence",[event.fixture[1]]);
+      }
+      if (event.prCheck?.[1]) {
+        line(section,"Pre-merge CI",event.prCheck[0]);
+        refs(section,"Pre-merge test evidence",[event.prCheck[1]]);
+      }
+      if (event.synthetic && sources.length) line(section,"Synthetic impact",event.synthetic);
+    }
+
+    // This renderer takes only the two embedded public cases and has no receipt importer.
+    const ci = group.ci;
+    const exact = ci?.repo === repo && ci.checkout === group.merge &&
+      [ci.run,ci.attempt,ci.job,ci.step].every(n => Number.isSafeInteger(n) && n > 0) &&
+      Boolean(ci.test) && ci.result === "passed";
+    line(card,"Historical CI",exact ? "Passed one named quarantine fixture at this merge" : "Exact named receipt at this merge unavailable");
+    detail = add(card,"details");
+    add(detail,"summary","Show PR #" + group.n + " evidence and citations");
+    if (exact) {
+      line(detail,"Test",ci.test);
+      line(detail,"Checkout",ci.checkout);
+      line(detail,"Run / attempt / job / step",[ci.run,ci.attempt,ci.job,ci.step].join(" / "));
+      refs(detail,"Test evidence",[["Exact CI job",root+"/actions/runs/"+ci.run+"/job/"+ci.job]]);
+    }
+    const list = add(detail,"ul");
+    for (const {id,label,url} of links.values()) {
+      const tag = "[" + id + "] " + label;
+      const target = add(add(list,"li"),"a",tag);
+      target.href = url;
+      citationTargets.set(id, target);
+      brief.push(tag + " — " + url);
+    }
+    brief.push("");
+  }
+  return brief.join("\n").trimEnd();
+}
+
+const payload = render(groups, document.getElementById("timeline"));
+let copyInFlight = false;
+document.getElementById("copy").onclick = async () => {
+  if (copyInFlight) return;
+  copyInFlight = true;
+  const status = document.getElementById("status");
+  const manual = document.getElementById("manual");
+  try {
+    await navigator.clipboard.writeText(payload);
+    manual.hidden = true;
+    status.textContent = "Copied the handoff and evidence links.";
+  } catch {
+    manual.value = payload;
+    manual.hidden = false;
+    manual.focus();
+    manual.select();
+    status.textContent = "Clipboard unavailable. Copy the selected text.";
+  } finally {
+    copyInFlight = false;
+  }
+};
+</script>
+</html>
